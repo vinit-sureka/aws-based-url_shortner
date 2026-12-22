@@ -1,0 +1,24 @@
+# SAM CLI configuration: default flags for sam build / deploy / delete.
+#
+# This file is the ONE place for the stack name and AWS region.
+# The scripts in ../scripts and the GitHub workflow read both values from here.
+version = 0.1
+
+[default.global.parameters]
+stack_name = "url-shortener-aws-poc"
+region = "ap-south-1"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+# SAM creates IAM roles for the Lambdas, which CloudFormation requires us to acknowledge.
+capabilities = "CAPABILITY_IAM"
+# Let SAM create/manage the S3 bucket it uploads the Lambda code to.
+resolve_s3 = true
+# Show the change set and ask before applying it.
+confirm_changeset = true

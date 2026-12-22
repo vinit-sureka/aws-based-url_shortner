@@ -1,0 +1,152 @@
+/* Minimal, dependency-free styling. */
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --text: #1c2330;
+  --muted: #5d6778;
+  --border: #dfe3ea;
+  --accent: #c2570c;        /* AWS-ish orange, dark enough for white text */
+  --accent-dark: #9a4409;
+  --ok-bg: #e4f5ea;
+  --ok-text: #17663a;
+  --wait-bg: #eceff4;
+  --error-bg: #fdecea;
+  --error-text: #a12a1d;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--bg);
+}
+
+header, main, footer {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+header { padding-top: 40px; padding-bottom: 8px; }
+header h1 { margin: 0 0 4px; font-size: 2rem; }
+header p { margin: 0; color: var(--muted); }
+
+section {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px 24px;
+  margin: 20px 0;
+}
+
+h2 { margin: 0 0 12px; font-size: 1.15rem; }
+p { margin: 0 0 12px; }
+p:last-child { margin-bottom: 0; }
+.muted { color: var(--muted); font-size: 0.92rem; }
+code { background: var(--wait-bg); padding: 1px 5px; border-radius: 4px; font-size: 0.9em; }
+
+/* Form */
+form {
+  display: grid;
+  grid-template-columns: 1fr 140px auto;
+  gap: 6px 12px;
+  align-items: end;
+}
+form label { font-size: 0.85rem; color: var(--muted); grid-row: 1; }
+form input, form select, form button { grid-row: 2; }
+
+input, select, button {
+  font: inherit;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  min-width: 0;
+}
+input:focus, select:focus, button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:hover { background: var(--accent-dark); }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+button.secondary { background: #fff; color: var(--accent); }
+button.secondary:hover { background: var(--bg); }
+
+.auth-form { grid-template-columns: 1fr 1fr auto auto; }
+.auth-form label:nth-of-type(2) { grid-column: 2; }
+.hint { margin-top: 10px; }
+.inline-form { grid-template-columns: 1fr auto auto; margin-top: 14px; }
+.inline-form label { grid-column: 1 / -1; }
+.signed-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+#refresh-button { margin-top: 12px; }
+#links-body td:nth-child(2) { overflow-wrap: anywhere; }
+#links-body td:nth-child(3) { font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+/* Messages */
+.notice {
+  background: var(--wait-bg);
+  border-radius: 6px;
+  padding: 10px 14px;
+  color: var(--muted);
+  margin: 12px 0 0;
+}
+section > h2 + .notice { margin-top: 0; }
+.notice.error { background: var(--error-bg); color: var(--error-text); }
+main > .notice { margin-top: 20px; }
+
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  background: var(--ok-bg);
+  border-radius: 6px;
+}
+.result a { color: var(--ok-text); font-weight: 600; overflow-wrap: anywhere; }
+.result button { margin-left: auto; padding: 5px 12px; }
+
+/* Table */
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+tr:last-child td { border-bottom: none; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+
+.badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.badge.live { background: var(--ok-bg); color: var(--ok-text); }
+.badge.planned { background: var(--wait-bg); color: var(--muted); }
+
+/* Architecture diagram */
+.mermaid { margin: 0; text-align: center; overflow-x: auto; background: none; font-family: inherit; }
+
+footer { padding: 8px 20px 40px; color: var(--muted); font-size: 0.85rem; text-align: center; }
+
+@media (max-width: 600px) {
+  form, .auth-form, .inline-form { grid-template-columns: 1fr; }
+  .auth-form label:nth-of-type(2) { grid-column: auto; }
+  form label, form input, form select, form button { grid-row: auto; }
+  .result button { margin-left: 0; }
+}

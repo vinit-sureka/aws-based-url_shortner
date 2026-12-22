@@ -1,0 +1,61 @@
+name: Test and deploy
+
+# Pull requests: run tests + validate only.
+# Push to main: run tests, then deploy the backend with SAM.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  id-token: write   # lets the job request an OIDC token to assume the AWS role
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      # Linting needs no AWS credentials; the region comes from samconfig.toml.
+      - run: sam validate --lint
+        working-directory: backend
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      # Single source of truth for the region: backend/samconfig.toml
+      - name: Read region from samconfig.toml
+        run: echo "AWS_REGION=$(grep -m1 '^region *=' backend/samconfig.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+
+      # No long-lived AWS keys in GitHub: the job assumes an IAM role through
+      # OIDC and gets short-lived credentials. Set the repository variable
+      # AWS_DEPLOY_ROLE_ARN to the role's ARN (see README).
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - run: sam build
+        working-directory: backend
+      - run: sam deploy --no-confirm-changeset --no-fail-on-empty-changeset
+        working-directory: backend

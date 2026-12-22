@@ -1,0 +1,32 @@
+{
+  "name": "url-shortener-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lambda handlers for the URL shortener POC",
+  "type": "module",
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ],
+    "setupFiles": [
+      "<rootDir>/tests/setupEnv.js"
+    ]
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1186.0",
+    "@aws-sdk/client-sqs": "^3.1186.0",
+    "@aws-sdk/lib-dynamodb": "^3.1186.0",
+    "aws-xray-sdk-core": "^3.12.0"
+  },
+  "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0",
+    "jest": "^30.5.2"
+  }
+}

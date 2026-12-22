@@ -1,0 +1,402 @@
+AWSTemplateFormatVersion: '2010-09-09'
+# The Transform line turns this into a SAM template: CloudFormation expands
+# the short AWS::Serverless::* resources into the full set of raw resources
+# (Lambda functions, IAM roles, API Gateway methods, permissions, ...).
+Transform: AWS::Serverless-2016-10-31
+Description: URL shortener POC - API Gateway, Lambda, DynamoDB, Cognito, SQS, X-Ray, CodeDeploy (DVA-C03 practice)
+
+Parameters:
+  StageName:
+    Type: String
+    Default: prod
+    Description: API Gateway stage name (becomes part of the URL)
+  ThrottlingRateLimit:
+    Type: Number
+    Default: 20
+    Description: Steady-state requests per second allowed across the API stage
+  ThrottlingBurstLimit:
+    Type: Number
+    Default: 10
+    Description: Maximum number of requests allowed in a burst
+  EnableCanary:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: >-
+      Release the redirect function with a CodeDeploy canary. Off by default
+      because CodeDeploy is not available on AWS Free plan accounts; set it to
+      'true' on a paid-plan account.
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+    Description: >-
+      Origin allowed by CORS. '*' keeps the POC simple; set it to the frontend
+      website URL to lock the API down to that site.
+
+# Globals: settings applied to every function / API below, so they are
+# written once instead of repeated per resource.
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures: [arm64]   # Graviton: cheaper per ms than x86_64
+    MemorySize: 256
+    Timeout: 5
+    CodeUri: .               # package.json "files" limits the bundle to src/
+    # X-Ray: record a trace segment for every invocation. SAM adds the
+    # permission to send traces to each function's role automatically.
+    Tracing: Active
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref LinksTable
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+  Api:
+    # Without this, SAM creates an extra unused stage literally named "Stage".
+    OpenApiVersion: 3.0.1
+    # X-Ray on the API stage: traces start at API Gateway, so one trace shows
+    # API Gateway -> Lambda -> DynamoDB / SQS -> consumer Lambda.
+    TracingEnabled: true
+
+Resources:
+  # ---------------------------------------------------------------- API ----
+  # REST API (API Gateway v1). The routes themselves are declared as "Events"
+  # on each function below.
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref StageName
+      # Stage-level throttling, applied to every route ('/*' + '*').
+      # Token bucket: RateLimit is the steady requests-per-second refill,
+      # BurstLimit is the bucket size (how many can arrive at once).
+      # Requests over the limit get 429 Too Many Requests from API Gateway
+      # and never reach a Lambda, which protects both the backend and the bill.
+      MethodSettings:
+        - ResourcePath: '/*'
+          HttpMethod: '*'
+          ThrottlingRateLimit: !Ref ThrottlingRateLimit
+          ThrottlingBurstLimit: !Ref ThrottlingBurstLimit
+      # Adds an OPTIONS method to every route so API Gateway answers the
+      # browser's CORS preflight. The Lambdas still add the
+      # Access-Control-Allow-Origin header to their own responses.
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub "'${AllowedOrigin}'"
+      # Authorizers are only DEFINED here. Each route opts in with
+      # "Auth: Authorizer: CognitoAuthorizer", so GET /{code} stays public.
+      #
+      # A Cognito authorizer makes API Gateway itself validate the JWT sent in
+      # the Authorization header (signature, expiry, user pool). Invalid or
+      # missing token = 401 from API Gateway, and the Lambda is never invoked.
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt UserPool.Arn
+      # Errors produced by API Gateway itself (like that 401) do not pass
+      # through a Lambda, so they need their CORS header added here. Without
+      # it the browser reports a confusing CORS error instead of the 401.
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${AllowedOrigin}'"
+
+  # ---------------------------------------------------------- Functions ----
+  ShortenFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: POST /shorten - create a short link
+      Handler: src/handlers/shorten.handler
+      # Least privilege: this function only writes. SAM policy templates
+      # generate an IAM policy scoped to this one table.
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref LinksTable
+      Events:
+        Shorten:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /shorten
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  MyLinksFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GET /my-links - list the signed-in user's links
+      Handler: src/handlers/myLinks.handler
+      Environment:
+        Variables:
+          USER_INDEX_NAME: userId-index
+      # Read-only. This policy template also covers Query on the table's indexes.
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref LinksTable
+      Events:
+        MyLinks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /my-links
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  RedirectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GET /{code} - redirect to the original URL
+      Handler: src/handlers/redirect.handler
+      # --- Safe deployments (the redirect is the hot path, so it gets them) ---
+      # AutoPublishAlias: every deploy that changes this function publishes a
+      # new immutable VERSION and moves the alias "live" to it. API Gateway
+      # invokes the alias, never $LATEST.
+      AutoPublishAlias: live
+      # DeploymentPreference: instead of moving the alias at once, CodeDeploy
+      # shifts traffic gradually. Canary10Percent5Minutes = 10% of requests go
+      # to the new version for 5 minutes, then the remaining 90%.
+      # If the alarm below fires during that window, CodeDeploy rolls the
+      # alias back to the previous version automatically.
+      # Needs CodeDeploy, so it is switched by the EnableCanary parameter.
+      # When disabled, the alias simply moves to the new version at once.
+      DeploymentPreference:
+        Enabled: !Ref EnableCanary
+        Type: Canary10Percent5Minutes
+        Alarms:
+          - !Ref RedirectErrorsAlarm
+      Environment:
+        Variables:
+          CLICK_QUEUE_URL: !Ref ClickQueue   # !Ref on a queue returns its URL
+      # Least privilege: read the table, and send (not receive) to one queue.
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref LinksTable
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt ClickQueue.QueueName
+      Events:
+        Redirect:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /{code}
+            Method: GET
+
+  # Rollback trigger for the canary: any error from the "live" alias.
+  RedirectErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Redirect function (live alias) is throwing errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref RedirectFunction
+        - Name: Resource
+          Value: !Sub '${RedirectFunction}:live'
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+
+  AnalyticsConsumerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: SQS consumer - increments click counters
+      Handler: src/handlers/analyticsConsumer.handler
+      # Only needs UpdateItem. SAM adds the SQS receive/delete permissions
+      # itself because of the SQS event below.
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref LinksTable
+      Events:
+        # Event source mapping: the Lambda service polls the queue and invokes
+        # this function with batches of messages (we never call ReceiveMessage).
+        ClickEvents:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ClickQueue.Arn
+            BatchSize: 10
+            # Wait up to 5s to fill a batch: fewer invocations, and click
+            # counts appear a few seconds late, which is fine for analytics.
+            MaximumBatchingWindowInSeconds: 5
+            # Let the function return the IDs of failed messages so that only
+            # those are retried, not the whole batch.
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  # ---------------------------------------------------------------- SQS ----
+  # Standard queue: at-least-once delivery, no ordering guarantee. Fine for
+  # counting clicks (a rare duplicate just counts one click twice).
+  ClickQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      # Must be at least the consumer's timeout (AWS recommends 6x), or a
+      # message could become visible again while it is still being processed.
+      VisibilityTimeout: 30
+      # After 3 failed receives a message is moved to the dead-letter queue
+      # instead of being retried forever.
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ClickDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  # Dead-letter queue: a parking lot for messages that keep failing, so they
+  # can be inspected (and redriven) without blocking the main queue.
+  ClickDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600   # 14 days (the maximum) to investigate
+
+  # Alarm as soon as anything lands in the DLQ: every message there is a
+  # click event the consumer could not process.
+  ClickDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Click events are failing and landing in the dead-letter queue
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt ClickDeadLetterQueue.QueueName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      # No data points just means an empty, idle queue: that is healthy.
+      TreatMissingData: notBreaching
+
+  # ----------------------------------------------------------- DynamoDB ----
+  LinksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      # On-demand: pay per request, no capacity planning, scales to zero cost.
+      BillingMode: PAY_PER_REQUEST
+      # Only key attributes (table + index keys) are declared; DynamoDB is
+      # schemaless for everything else.
+      AttributeDefinitions:
+        - AttributeName: code
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: code
+          KeyType: HASH        # partition key
+      # GSI: a second "view" of the table with a different key, so we can
+      # Query "all links of one user" instead of scanning the whole table.
+      # - It is maintained automatically and asynchronously, so reads from it
+      #   are always eventually consistent.
+      # - It is sparse: items without a userId simply do not appear in it.
+      GlobalSecondaryIndexes:
+        - IndexName: userId-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH    # partition key: one user's links together
+            - AttributeName: createdAt
+              KeyType: RANGE   # sort key: lets us return newest first
+          Projection:
+            ProjectionType: ALL  # copy all attributes, so no second read is needed
+      # TTL: DynamoDB deletes items once the epoch-seconds value in "ttl" has
+      # passed. Free, but asynchronous, so redirect.js also checks expiry.
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ------------------------------------------------------------ Cognito ----
+  # User Pool = the user directory: it stores users, handles sign-up, email
+  # verification and sign-in, and issues JWTs. (An Identity Pool is different:
+  # it swaps tokens for temporary AWS credentials. Not needed here.)
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UsernameAttributes: [email]        # users sign in with their email
+      AutoVerifiedAttributes: [email]    # Cognito emails a confirmation code
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireUppercase: false
+          RequireSymbols: false
+
+  # App client = how one application talks to the pool.
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      # No client secret: browser code cannot keep a secret.
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH        # used by the frontend: password never leaves the browser
+        - ALLOW_USER_PASSWORD_AUTH   # lets us get a token from the CLI for curl tests
+        - ALLOW_REFRESH_TOKEN_AUTH
+      # Same error for "wrong password" and "no such user".
+      PreventUserExistenceErrors: ENABLED
+
+  # ----------------------------------------------------------- Frontend ----
+  # S3 static website hosting. Website endpoints are HTTP only and need the
+  # objects to be publicly readable, hence the two settings below.
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      WebsiteConfiguration:
+        IndexDocument: index.html
+      # New buckets block all public access by default. Allow a public
+      # *bucket policy* (ACLs stay blocked).
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: false
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: PublicReadForWebsite
+            Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject          # read objects only, no listing
+            Resource: !Sub '${FrontendBucket.Arn}/*'
+
+# Outputs are how other tools find what was created:
+# scripts/write-frontend-config.sh reads these to build frontend/config.js.
+Outputs:
+  ApiUrl:
+    Description: Base URL of the API
+    Value: !Sub 'https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}'
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Cognito app client ID (public, no secret)
+    Value: !Ref UserPoolClient
+  FrontendBucketName:
+    Description: S3 bucket that hosts the frontend
+    Value: !Ref FrontendBucket
+  FrontendUrl:
+    Description: Public URL of the frontend (S3 website endpoint, HTTP only)
+    Value: !GetAtt FrontendBucket.WebsiteURL
+  ClickQueueUrl:
+    Description: SQS queue that receives click events
+    Value: !Ref ClickQueue
+  ClickDeadLetterQueueUrl:
+    Description: Dead-letter queue for click events that failed 3 times
+    Value: !Ref ClickDeadLetterQueue
+  ClickDlqAlarmName:
+    Description: CloudWatch alarm that fires when the dead-letter queue is not empty
+    Value: !Ref ClickDlqAlarm
+  LinksTableName:
+    Description: DynamoDB table name (handy for sam local invoke)
+    Value: !Ref LinksTable

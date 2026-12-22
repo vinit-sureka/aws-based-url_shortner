@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# SAM build output and local overrides
+.aws-sam/
+samconfig.local.toml
+env.local.json
+
+# Generated after deploy by scripts/write-frontend-config.sh (environment-specific values)
+frontend/config.js
+
+# Secrets / credentials: never commit these
+.env
+.env.*
+*.pem
+.aws/
+
+# Test and editor noise
+coverage/
+*.log
+.DS_Store
+.vscode/
+.idea/

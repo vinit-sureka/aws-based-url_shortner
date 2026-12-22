@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>URL Shortener - AWS Serverless POC</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 1. Header -->
+  <header>
+    <h1>URL Shortener</h1>
+    <p>A serverless URL shortener on AWS, built as a proof of concept for the AWS Certified Developer - Associate (DVA-C03) exam.</p>
+  </header>
+
+  <main>
+    <!-- Shown only when config.js is missing or incomplete -->
+    <p id="config-warning" class="notice error" hidden>
+      <strong>Not configured.</strong> <code>config.js</code> is missing or incomplete.
+      Deploy the backend, then run <code>./scripts/write-frontend-config.sh</code>.
+    </p>
+
+    <!-- 2. What we're building -->
+    <section>
+      <h2>What we're building</h2>
+      <p>
+        Paste a long URL and get a short link back. Opening the short link redirects to the original URL,
+        and links expire automatically after the period you choose.
+        The app itself is deliberately small: the point is the AWS underneath it.
+        Every feature was picked to practise a service or pattern from the DVA-C03 exam,
+        such as conditional writes in DynamoDB, least-privilege IAM, Cognito authorizers, SQS with a dead-letter queue, and canary deployments.
+      </p>
+    </section>
+
+    <!-- 3. Login / Sign up -->
+    <section>
+      <h2>Login / Sign up</h2>
+
+      <!-- Signed out: sign in or sign up -->
+      <div id="auth-signed-out">
+        <form id="auth-form" class="auth-form">
+          <label for="email-input">Email</label>
+          <input id="email-input" type="email" autocomplete="username" placeholder="you@example.com" required>
+
+          <label for="password-input">Password</label>
+          <input id="password-input" type="password" autocomplete="current-password" minlength="8" required>
+
+          <button id="signin-button" type="submit">Sign in</button>
+          <button id="signup-button" type="button" class="secondary">Sign up</button>
+        </form>
+        <p class="muted hint">New here? Enter an email and a password (8+ characters with a lowercase letter and a number), then choose Sign up.</p>
+
+        <!-- Shown after sign-up: Cognito emails a 6-digit code -->
+        <form id="confirm-form" class="inline-form" hidden>
+          <label for="code-input">Confirmation code sent to your email</label>
+          <input id="code-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" required>
+          <button type="submit">Confirm</button>
+          <button id="resend-button" type="button" class="secondary">Resend code</button>
+        </form>
+      </div>
+
+      <!-- Signed in -->
+      <div id="auth-signed-in" class="signed-in" hidden>
+        <span>Signed in as <strong id="user-email"></strong></span>
+        <button id="signout-button" type="button" class="secondary">Sign out</button>
+      </div>
+
+      <p id="auth-message" class="notice" hidden></p>
+    </section>
+
+    <!-- 4. Shorten form -->
+    <section>
+      <h2>Shorten a URL</h2>
+      <p id="shorten-locked" class="notice">Sign in to create short links.</p>
+      <form id="shorten-form" hidden>
+        <label for="url-input">Long URL</label>
+        <input id="url-input" type="url" placeholder="https://example.com/a/very/long/link" required>
+
+        <label for="expiry-select">Expires in</label>
+        <select id="expiry-select">
+          <option value="1">1 day</option>
+          <option value="7" selected>7 days</option>
+          <option value="30">30 days</option>
+          <option value="90">90 days</option>
+        </select>
+
+        <button id="shorten-button" type="submit">Shorten</button>
+      </form>
+
+      <p id="shorten-error" class="notice error" hidden></p>
+
+      <div id="shorten-result" class="result" hidden>
+        <span>Your short link:</span>
+        <a id="short-link" href="#" target="_blank" rel="noopener"></a>
+        <button id="copy-button" type="button" class="secondary">Copy</button>
+      </div>
+    </section>
+
+    <!-- 5. My Links -->
+    <section>
+      <h2>My Links</h2>
+      <p id="links-locked" class="notice">Sign in to see your links.</p>
+      <div id="links-panel" hidden>
+        <p id="links-empty" class="muted" hidden>No links yet. Create one above.</p>
+        <p id="links-error" class="notice error" hidden></p>
+        <div id="links-table" class="table-wrap" hidden>
+          <table>
+            <thead>
+              <tr><th>Code</th><th>Original URL</th><th>Clicks</th><th>Expires</th></tr>
+            </thead>
+            <tbody id="links-body"></tbody>
+          </table>
+        </div>
+        <button id="refresh-button" type="button" class="secondary">Refresh</button>
+      </div>
+    </section>
+
+    <!-- 6. AWS services used (rows are rendered by app.js) -->
+    <section>
+      <h2>AWS Services Used</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Service</th><th>What it does here</th><th>Exam domain</th><th>Status</th></tr>
+          </thead>
+          <tbody id="services-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 7. Architecture (rendered by Mermaid) -->
+    <section>
+      <h2>Architecture</h2>
+      <p class="muted">Every request is traced end to end with X-Ray, and the redirect function is served through a versioned Lambda alias.</p>
+      <pre class="mermaid">
+flowchart LR
+  user([Browser])
+  s3[S3 static website<br/>frontend]
+  cognito[Cognito<br/>User Pool]
+  apigw[API Gateway<br/>REST API + Cognito authorizer]
+  shorten[Lambda<br/>shorten]
+  mylinks[Lambda<br/>myLinks]
+  redirect[Lambda<br/>redirect]
+  ddb[(DynamoDB<br/>links table + TTL<br/>GSI on userId)]
+  queue[[SQS<br/>click queue]]
+  consumer[Lambda<br/>analyticsConsumer]
+  dlq[[SQS<br/>dead-letter queue]]
+  alarm{{CloudWatch<br/>alarm}}
+
+  user -- loads page --> s3
+  user -- "sign up / sign in" --> cognito
+  cognito -. "ID token (JWT)" .-> user
+  user -- "POST /shorten + token" --> apigw
+  user -- "GET /my-links + token" --> apigw
+  user -- "GET /{code} (public)" --> apigw
+  apigw -. validates token .-> cognito
+  apigw --> shorten
+  apigw --> mylinks
+  apigw --> redirect
+  shorten -- "PutItem (conditional)" --> ddb
+  mylinks -- "Query GSI" --> ddb
+  redirect -- GetItem --> ddb
+  redirect -- "SendMessage (click)" --> queue
+  queue -- batch --> consumer
+  consumer -- "UpdateItem ADD clicks" --> ddb
+  queue -. "after 3 failures" .-> dlq
+  dlq -. "messages > 0" .-> alarm
+      </pre>
+    </section>
+  </main>
+
+  <footer>
+    <p>URL Shortener POC &middot; AWS SAM &middot; ap-south-1</p>
+  </footer>
+
+  <!-- config.js is generated after deploy; it defines window.APP_CONFIG -->
+  <script src="config.js"></script>
+  <!-- Cognito sign-up / sign-in in the browser; defines window.AmazonCognitoIdentity -->
+  <script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.12/dist/amazon-cognito-identity.min.js"></script>
+  <script src="app.js"></script>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: 'neutral' });
+  </script>
+</body>
+</html>

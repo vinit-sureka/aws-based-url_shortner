@@ -1,0 +1,24 @@
+{
+  "resource": "/my-links",
+  "path": "/my-links",
+  "httpMethod": "GET",
+  "headers": {
+    "Authorization": "<Cognito ID token - ignored by sam local invoke>"
+  },
+  "pathParameters": null,
+  "queryStringParameters": null,
+  "requestContext": {
+    "domainName": "localhost:3000",
+    "stage": "prod",
+    "httpMethod": "GET",
+    "resourcePath": "/my-links",
+    "authorizer": {
+      "claims": {
+        "sub": "11111111-2222-3333-4444-555555555555",
+        "email": "test@example.com"
+      }
+    }
+  },
+  "body": null,
+  "isBase64Encoded": false
+}

@@ -1,0 +1,18 @@
+{
+  "resource": "/{code}",
+  "path": "/aZ3kP9x",
+  "httpMethod": "GET",
+  "headers": {},
+  "pathParameters": {
+    "code": "aZ3kP9x"
+  },
+  "queryStringParameters": null,
+  "requestContext": {
+    "domainName": "localhost:3000",
+    "stage": "prod",
+    "httpMethod": "GET",
+    "resourcePath": "/{code}"
+  },
+  "body": null,
+  "isBase64Encoded": false
+}

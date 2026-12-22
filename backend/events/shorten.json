@@ -1,0 +1,25 @@
+{
+  "resource": "/shorten",
+  "path": "/shorten",
+  "httpMethod": "POST",
+  "headers": {
+    "Content-Type": "application/json",
+    "Authorization": "<Cognito ID token - ignored by sam local invoke>"
+  },
+  "pathParameters": null,
+  "queryStringParameters": null,
+  "requestContext": {
+    "domainName": "localhost:3000",
+    "stage": "prod",
+    "httpMethod": "POST",
+    "resourcePath": "/shorten",
+    "authorizer": {
+      "claims": {
+        "sub": "11111111-2222-3333-4444-555555555555",
+        "email": "test@example.com"
+      }
+    }
+  },
+  "body": "{\"url\": \"https://aws.amazon.com/certification/certified-developer-associate/\", \"expiresInDays\": 7}",
+  "isBase64Encoded": false
+}
