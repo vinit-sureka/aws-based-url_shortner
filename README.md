@@ -7,6 +7,22 @@ Sign up, sign in, create short links, list your own links with click counts, and
 Clicks are counted asynchronously through SQS, every request is traced with X-Ray, the API is throttled,
 and the redirect function is served through a versioned alias with an optional canary deployment.
 
+Services Used
+- Amazon API Gateway (REST API): Handles API requests, HTTPS endpoints, CORS, throttling, and JWT authorization.
+- AWS Lambda: Runs serverless backend logic for authentication, link creation, link listing, redirection, and click processing.
+- Amazon DynamoDB: Stores short URLs, user information references, click counts, and link expiration details.
+- Amazon Cognito: Manages user registration, email verification, authentication, and JWT generation.
+- AWS IAM: Controls permissions and provides secure, least-privilege access to AWS resources.
+- Amazon S3: Hosts the frontend as a static website.
+- AWS SAM: Defines and deploys the complete serverless infrastructure using CloudFormation.
+- AWS CloudFormation: Provisions and manages AWS resources through Infrastructure as Code (IaC).
+- Amazon CloudWatch Logs: Collects structured application logs for monitoring and debugging.
+- Amazon SQS: Queues click events asynchronously to avoid delaying URL redirection.
+- Amazon SQS Dead-Letter Queue (DLQ): Stores messages that repeatedly fail processing.
+- Amazon CloudWatch Alarms: Monitors Lambda errors and DLQ messages and triggers alerts.
+- AWS X-Ray: Provides distributed tracing to track requests across AWS services.
+- AWS CodeDeploy: Supports canary deployments and automatic rollback for the redirect Lambda function.
+
 ## Architecture
 
 ```mermaid
